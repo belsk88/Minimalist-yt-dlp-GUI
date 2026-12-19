@@ -1,20 +1,21 @@
 """
-Baixador YT-DLP - versão minimalista com orbe animado (pywebview).
+Minimalist yt-dlp GUI - interface minimalista com orbe animado para o yt-dlp (pywebview).
 
 Requisitos: Python 3.8+, pywebview (>= 5), yt-dlp e ffmpeg (no PATH).
     pip install pywebview
 
 No Windows 10/11 a janela usa o WebView2 (já vem instalado no Windows 11).
 
-Para gerar o .exe:
+Para gerar o .exe (com o icon.ico na mesma pasta do script):
     pip install pyinstaller
-    pyinstaller --onefile --noconsole baixador_ytdlp_orb.py
-Se o .exe abrir e fechar na hora, gere com:
-    pyinstaller --onefile --noconsole --collect-all webview baixador_ytdlp_orb.py
+    pyinstaller --onefile --noconsole --clean --icon icon.ico --add-data "icon.ico;." --name "Minimalist yt-dlp GUI" minimalist_ytdlp_gui.py
+Se o .exe abrir e fechar na hora, adicione:  --collect-all webview
 """
 import base64
+import hashlib
 import importlib.util
 import json
+import multiprocessing
 import os
 import re
 import shutil
@@ -23,6 +24,7 @@ import sys
 import threading
 import time
 import urllib.request
+import zipfile
 
 try:
     import webview
@@ -32,15 +34,16 @@ except ImportError:
         from tkinter import messagebox as _mb
         _r = _tk.Tk()
         _r.withdraw()
-        _mb.showerror("Baixador", "Falta instalar o pywebview.\n\nRode no terminal:\n    pip install pywebview")
+        _mb.showerror("Minimalist yt-dlp GUI", "Falta instalar o pywebview.\n\nRode no terminal:\n    pip install pywebview")
     except Exception:
         print("Falta instalar o pywebview:  pip install pywebview")
     sys.exit(1)
 
-APP_TITLE = "Baixador"
+APP_TITLE = "Minimalist yt-dlp GUI"
 FRAMELESS = True  # False = usa a barra de título normal do Windows
 BG = "#0b0c10"
-CONFIG_FILE = os.path.join(os.path.expanduser("~"), ".baixador_ytdlp.json")
+CONFIG_FILE = os.path.join(os.path.expanduser("~"), ".minimalist_ytdlp_gui.json")
+LEGACY_CONFIG_FILE = os.path.join(os.path.expanduser("~"), ".baixador_ytdlp.json")
 IS_WIN = os.name == "nt"
 NO_WINDOW = subprocess.CREATE_NO_WINDOW if IS_WIN else 0
 
@@ -56,16 +59,36 @@ RE_POST = re.compile(r"^\[(Merger|VideoConvertor|ExtractAudio|VideoRemuxer|Fixup
 WINDOW = None
 RUN = {"proc": None, "cancelled": False, "running": False}
 
+# Pasta do usuário onde as ferramentas são guardadas (não precisa de admin)
+if IS_WIN:
+    TOOLS_DIR = os.path.join(os.environ.get("LOCALAPPDATA") or os.path.expanduser("~"),
+                             "Minimalist yt-dlp GUI", "tools")
+    LEGACY_TOOLS_DIR = os.path.join(os.environ.get("LOCALAPPDATA") or os.path.expanduser("~"),
+                                    "Baixador", "tools")
+else:
+    TOOLS_DIR = os.path.join(os.path.expanduser("~"), ".local", "share", "minimalist-ytdlp-gui", "tools")
+    LEGACY_TOOLS_DIR = os.path.join(os.path.expanduser("~"), ".local", "share", "baixador", "tools")
+CAN_DOWNLOAD = IS_WIN  # os links abaixo são builds para Windows
+
+YTDLP_URL = "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe"
+YTDLP_SUMS_URL = "https://github.com/yt-dlp/yt-dlp/releases/latest/download/SHA2-256SUMS"
+FFMPEG_ZIPS = [  # tenta na ordem; os dois trazem ffmpeg.exe e ffprobe.exe em .../bin/
+    "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip",
+    "https://github.com/BtbN/FFmpeg-Builds/releases/latest/download/ffmpeg-master-latest-win64-gpl.zip",
+]
+
 
 # ====================================================================
 #  Utilidades
 # ====================================================================
 def load_config():
-    try:
-        with open(CONFIG_FILE, encoding="utf-8") as f:
-            return json.load(f)
-    except Exception:
-        return {}
+    for path in (CONFIG_FILE, LEGACY_CONFIG_FILE):  # o antigo só se o novo não existir
+        try:
+            with open(path, encoding="utf-8") as f:
+                return json.load(f)
+        except Exception:
+            continue
+    return {}
 
 
 def save_config(data):
@@ -78,8 +101,38 @@ def save_config(data):
         pass
 
 
+def app_dir():
+    if getattr(sys, "frozen", False):
+        return os.path.dirname(sys.executable)
+    return os.path.dirname(os.path.abspath(__file__))
+
+
+def resource_path(name):
+    """Arquivo que acompanha o programa (ex.: icon.ico), no .py ou embutido no .exe."""
+    for base in (getattr(sys, "_MEIPASS", None), app_dir()):
+        if base and os.path.isfile(os.path.join(base, name)):
+            return os.path.join(base, name)
+    return None
+
+
+def find_tool(name):
+    """Procura um programa (yt-dlp, ffmpeg...) na ordem:
+    1) pasta do programa, 2) subpastas tools/ e bin/, 3) embutido no .exe, 4) PATH.
+    Assim o usuário não precisa instalar nada se as ferramentas vierem junto."""
+    exe = name + (".exe" if IS_WIN else "")
+    base = app_dir()
+    dirs = [base, os.path.join(base, "tools"), os.path.join(base, "bin"), TOOLS_DIR, LEGACY_TOOLS_DIR]
+    if getattr(sys, "_MEIPASS", None):
+        dirs.append(sys._MEIPASS)
+    for d in dirs:
+        p = os.path.join(d, exe)
+        if os.path.isfile(p):
+            return p
+    return shutil.which(name)
+
+
 def find_ytdlp():
-    exe = shutil.which("yt-dlp")
+    exe = find_tool("yt-dlp")
     if exe:
         return [exe]
     if not getattr(sys, "frozen", False) and importlib.util.find_spec("yt_dlp"):
@@ -181,6 +234,9 @@ def folder_dialog_type():
 def build_command(ytdlp, url, s):
     out = os.path.join(s["folder"], "%(title)s.%(ext)s")
     cmd = ytdlp + ["--newline", "--no-colors", "--no-playlist", "-o", out]
+    ff = find_tool("ffmpeg")
+    if ff:
+        cmd += ["--ffmpeg-location", os.path.dirname(ff)]
     if s.get("mode") == "audio":
         cmd += ["-f", "ba/b", "-x", "--audio-format", "mp3", "--audio-quality", "0"]
     elif s.get("force"):
@@ -272,6 +328,153 @@ def run_process(cmd, kind):
 
 
 # ====================================================================
+#  Instalação automática das ferramentas (primeiro uso, sem admin)
+# ====================================================================
+class SetupCancelled(Exception):
+    pass
+
+
+def fmt_speed(bps):
+    return f"{bps / 1048576:.1f}MiB/s"
+
+
+def fmt_eta(sec):
+    m, sec = divmod(int(sec), 60)
+    return f"{m:02d}:{sec:02d}"
+
+
+def download_file(url, dest, report):
+    """Baixa url para dest (via arquivo .part). report(frac, velocidade, eta)."""
+    tmp = dest + ".part"
+    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+    try:
+        with urllib.request.urlopen(req, timeout=30) as resp, open(tmp, "wb") as out:
+            total = int(resp.headers.get("Content-Length") or 0)
+            got, t0 = 0, time.time()
+            while True:
+                if RUN["cancelled"]:
+                    raise SetupCancelled()
+                chunk = resp.read(256 * 1024)
+                if not chunk:
+                    break
+                out.write(chunk)
+                got += len(chunk)
+                bps = got / max(time.time() - t0, 0.001)
+                frac = min(got / total, 1.0) if total else 0.0
+                eta = fmt_eta((total - got) / bps) if total and bps else ""
+                report(frac, fmt_speed(bps), eta)
+        os.replace(tmp, dest)
+    except BaseException:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+        raise
+
+
+def fetch_text(url):
+    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+    with urllib.request.urlopen(req, timeout=20) as r:
+        return r.read().decode("utf-8", "replace")
+
+
+def sha256_of(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for block in iter(lambda: f.read(1024 * 1024), b""):
+            h.update(block)
+    return h.hexdigest()
+
+
+def install_ytdlp(report):
+    dest = os.path.join(TOOLS_DIR, "yt-dlp.exe")
+    download_file(YTDLP_URL, dest, report)
+    expected = ""
+    try:  # verificação de integridade (se a lista de hashes estiver disponível)
+        for line in fetch_text(YTDLP_SUMS_URL).splitlines():
+            parts = line.split()
+            if len(parts) >= 2 and parts[-1].lstrip("*") == "yt-dlp.exe":
+                expected = parts[0].lower()
+                break
+    except Exception:
+        expected = ""
+    if expected and sha256_of(dest) != expected:
+        os.remove(dest)
+        raise RuntimeError("Falha na verificação de integridade do yt-dlp.")
+
+
+def install_ffmpeg(report, on_extract):
+    last = None
+    zpath = os.path.join(TOOLS_DIR, "ffmpeg-download.zip")
+    for url in FFMPEG_ZIPS:
+        try:
+            download_file(url, zpath, report)
+            on_extract()
+            with zipfile.ZipFile(zpath) as z:
+                found = {}
+                for name in z.namelist():
+                    low = name.lower()
+                    for tool in ("ffmpeg.exe", "ffprobe.exe"):
+                        if low.endswith("/bin/" + tool):
+                            found[tool] = name
+                if "ffmpeg.exe" not in found:
+                    raise RuntimeError("ffmpeg.exe não encontrado no pacote.")
+                for tool, name in found.items():
+                    with z.open(name) as src, open(os.path.join(TOOLS_DIR, tool), "wb") as dst:
+                        shutil.copyfileobj(src, dst)
+            return
+        except SetupCancelled:
+            raise
+        except Exception as e:
+            last = e
+        finally:
+            try:
+                os.remove(zpath)
+            except OSError:
+                pass
+    raise RuntimeError(f"Não foi possível baixar o ffmpeg ({last})")
+
+
+def run_setup():
+    err, code = "", 0
+    try:
+        os.makedirs(TOOLS_DIR, exist_ok=True)
+        need_y, need_f = not find_ytdlp(), not find_tool("ffmpeg")
+        both = need_y and need_f
+        spans = {"ytdlp": (0, 10 if both else 100), "ffmpeg": (10 if both else 0, 90 if both else 100)}
+
+        def reporter(key, label):
+            base, span = spans[key]
+            last = [0.0]
+
+            def report(frac, speed="", eta=""):
+                now = time.time()
+                if now - last[0] < 0.1 and frac < 1.0:
+                    return
+                last[0] = now
+                emit({"t": "progress", "pct": round(base + span * frac, 2),
+                      "speed": speed, "eta": eta, "label": label})
+            return report
+
+        if need_y:
+            install_ytdlp(reporter("ytdlp", "Baixando yt-dlp"))
+        if need_f:
+            base, span = spans["ffmpeg"]
+            install_ffmpeg(
+                reporter("ffmpeg", "Baixando ffmpeg"),
+                lambda: emit({"t": "progress", "pct": base + span, "speed": "", "eta": "",
+                              "label": "Extraindo ffmpeg…"}),
+            )
+    except SetupCancelled:
+        pass
+    except Exception as e:
+        code, err = 1, str(e)[:160]
+    cancelled = RUN["cancelled"]
+    RUN.update(running=False, proc=None)
+    emit({"t": "done", "kind": "setup", "code": code, "cancelled": cancelled, "error": err})
+
+
+# ====================================================================
 #  API exposta para a página
 # ====================================================================
 class Api:
@@ -280,13 +483,15 @@ class Api:
         q = cfg.get("quality_v4", "Melhor")
         return {
             "ytdlp": bool(find_ytdlp()),
-            "ffmpeg": bool(shutil.which("ffmpeg")),
+            "ffmpeg": bool(find_tool("ffmpeg")),
             "folder": cfg.get("folder") or os.path.join(os.path.expanduser("~"), "Videos"),
             "mode": cfg.get("mode_v4", "video"),
             "quality": q if q in QUALITIES else "Melhor",
             "qualities": list(QUALITIES),
             "force": bool(cfg.get("force", False)),
             "frameless": FRAMELESS,
+            "needs_setup": (not find_ytdlp()) or (not find_tool("ffmpeg")),
+            "can_download": CAN_DOWNLOAD,
         }
 
     def read_clipboard(self):
@@ -348,11 +553,21 @@ class Api:
         return {"ok": True}
 
     def cancel(self):
+        if RUN["running"]:
+            RUN["cancelled"] = True
         proc = RUN["proc"]
         if proc and proc.poll() is None:
-            RUN["cancelled"] = True
             kill_tree(proc)
         return True
+
+    def setup(self):
+        if RUN["running"]:
+            return {"ok": False, "error": "Já existe uma tarefa em andamento."}
+        if not CAN_DOWNLOAD:
+            return {"ok": False, "error": "Instale yt-dlp e ffmpeg manualmente neste sistema."}
+        RUN.update(running=True, cancelled=False, proc=None)
+        threading.Thread(target=run_setup, daemon=True).start()
+        return {"ok": True}
 
     def update_ytdlp(self):
         if RUN["running"]:
@@ -407,7 +622,7 @@ HTML = r"""<!DOCTYPE html>
 <html lang="pt-BR">
 <head>
 <meta charset="utf-8">
-<title>Baixador</title>
+<title>Minimalist yt-dlp GUI</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <style>
 :root{
@@ -602,6 +817,7 @@ const URL_RE = /^https?:\/\/\S+/i;
 
 let state = 'empty', settings = {folder:'', mode:'video', quality:'Melhor', force:false};
 let infoToken = 0, debounceT = null, settleT = null, ytdlpOk = true;
+let needsSetup = false, canDownload = false;
 let shown = 0, target = 0, rafFill = null;
 
 /* ================= física de mola ================= */
@@ -725,6 +941,7 @@ $('#paste').addEventListener('click', pasteClip);
 
 /* ================= download ================= */
 async function start(){
+  if(needsSetup && canDownload){ runSetup(); return; }
   const u = urlEl.value.trim();
   if(!URL_RE.test(u)){ flashBar(); urlEl.focus(); return; }
   if(!ytdlpOk){ setCaption('yt-dlp não encontrado', 'Instale com: pip install yt-dlp', 'err'); setState('error'); return; }
@@ -733,12 +950,23 @@ async function start(){
   const r = await pywebview.api.start(u, settings);
   if(!r.ok){ setState('error'); setCaption('Não foi possível iniciar', r.error, 'err'); }
 }
+async function runSetup(){
+  resetFill(); setThumb(null); setState('downloading');
+  setCaption('Preparando o primeiro uso', 'baixando as ferramentas necessárias…');
+  const r = await pywebview.api.setup();
+  if(!r.ok){ setState('error'); setCaption('Não foi possível preparar', r.error || '', 'err'); }
+}
+async function autofill(){
+  let clip = ''; try { clip = await pywebview.api.read_clipboard(); } catch(e){}
+  if(URL_RE.test(clip) && !urlEl.value){ urlEl.value = clip; onUrlInput(); }
+}
 function orbClick(){
   switch(state){
     case 'empty':       pasteClip(); break;
     case 'downloading':
     case 'processing':  pywebview.api.cancel(); setCaption('Cancelando…'); break;
     case 'done':        pywebview.api.open_folder(settings.folder); break;
+    case 'error':       if(needsSetup && canDownload) runSetup(); else start(); break;
     default:            start();
   }
 }
@@ -749,7 +977,7 @@ window.onEvent = ev => {
     case 'progress':
       if(state === 'processing') setState('downloading');
       setTarget(Math.max(target, ev.pct));
-      setCaption('Baixando', [ev.speed, ev.eta ? 'faltam ' + ev.eta : ''].filter(Boolean).join('  ·  '));
+      setCaption(ev.label || 'Baixando', [ev.speed, ev.eta ? 'faltam ' + ev.eta : ''].filter(Boolean).join('  ·  '));
       break;
     case 'item':
       setCaption('Playlist', `item ${ev.i} de ${ev.n}`);
@@ -759,7 +987,16 @@ window.onEvent = ev => {
       break;
     case 'done': {
       const hasUrl = URL_RE.test(urlEl.value.trim());
-      if(ev.kind === 'update'){
+      if(ev.kind === 'setup'){
+        if(ev.cancelled){
+          setTarget(0); setState('error'); setCaption('Preparação cancelada', 'toque no círculo para tentar de novo');
+        } else if(ev.code === 0){
+          needsSetup = false; ytdlpOk = true; resetFill(); setState('empty');
+          setCaption('Tudo pronto', 'pode colar o link', 'ok'); autofill();
+        } else {
+          setTarget(0); setState('error'); setCaption('Falha ao baixar as ferramentas', ev.error, 'err');
+        }
+      } else if(ev.kind === 'update'){
         setState(hasUrl ? 'ready' : 'empty');
         setCaption(ev.code === 0 ? 'yt-dlp atualizado' : 'Falha ao atualizar', ev.code === 0 ? '' : ev.error, ev.code === 0 ? 'ok' : 'err');
       } else if(ev.cancelled){
@@ -819,10 +1056,11 @@ window.addEventListener('pywebviewready', async () => {
   const sel = $('#quality');
   cfg.qualities.forEach(q => { const o = document.createElement('option'); o.value = o.textContent = q; sel.appendChild(o); });
   applySettingsUI();
+  needsSetup = cfg.needs_setup; canDownload = cfg.can_download;
+  if(needsSetup && canDownload){ runSetup(); return; }
   if(!cfg.ytdlp) setCaption('yt-dlp não encontrado', 'Instale com: pip install yt-dlp', 'err');
   else if(!cfg.ffmpeg) setCaption('ffmpeg não encontrado', 'Instale com: winget install ffmpeg', 'err');
-  const clip = await pywebview.api.read_clipboard();
-  if(URL_RE.test(clip)){ urlEl.value = clip; onUrlInput(); }
+  autofill();
 });
 </script>
 </body>
@@ -838,6 +1076,7 @@ def on_closing():
 
 
 if __name__ == "__main__":
+    multiprocessing.freeze_support()  # evita janelas infinitas no .exe
     WINDOW = webview.create_window(
         APP_TITLE, html=HTML, js_api=Api(),
         width=480, height=600, min_size=(420, 560),
@@ -848,4 +1087,8 @@ if __name__ == "__main__":
         WINDOW.events.closing += on_closing
     except Exception:
         pass
-    webview.start()
+    icon = resource_path("icon.ico")
+    try:
+        webview.start(icon=icon) if icon else webview.start()
+    except TypeError:  # versões do pywebview sem o parâmetro icon
+        webview.start()

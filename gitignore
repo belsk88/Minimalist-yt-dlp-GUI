@@ -1,0 +1,25 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# PyInstaller (o build.bat gera tudo de novo)
+build/
+dist/
+*.spec
+
+# Binários baixados pelo programa: nunca subir para o repositório
+tools/
+bin/
+yt-dlp.exe
+ffmpeg.exe
+ffprobe.exe
+*.part
+
+# Configurações locais e arquivos de editor
+.minimalist_ytdlp_gui.json
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
