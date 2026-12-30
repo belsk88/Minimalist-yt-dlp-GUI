@@ -33,7 +33,7 @@ if errorlevel 1 (
 )
 
 echo [3/3] Gerando o .exe...
-python -m PyInstaller --onefile --noconsole --clean --icon "%cd%\icon.ico" --add-data "icon.ico;." --name "Minimalist yt-dlp GUI" minimalist_ytdlp_gui.py
+python -m PyInstaller --onefile --noconsole --clean --collect-all webview --icon "%cd%\icon.ico" --add-data "icon.ico;." --name "Minimalist yt-dlp GUI" minimalist_ytdlp_gui.py
 if errorlevel 1 (
   echo.
   echo FALHOU. Se o erro for sobre o icone, o icon.ico nao e um .ico valido.

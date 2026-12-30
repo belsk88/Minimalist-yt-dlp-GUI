@@ -8,8 +8,8 @@ No Windows 10/11 a janela usa o WebView2 (já vem instalado no Windows 11).
 
 Para gerar o .exe (com o icon.ico na mesma pasta do script):
     pip install pyinstaller
-    pyinstaller --onefile --noconsole --clean --icon icon.ico --add-data "icon.ico;." --name "Minimalist yt-dlp GUI" minimalist_ytdlp_gui.py
-Se o .exe abrir e fechar na hora, adicione:  --collect-all webview
+    pyinstaller --onefile --noconsole --clean --collect-all webview --icon icon.ico --add-data "icon.ico;." --name "Minimalist yt-dlp GUI" minimalist_ytdlp_gui.py
+(o --collect-all webview inclui os arquivos de suporte do pywebview; sem ele o .exe pode falhar ao abrir)
 """
 import base64
 import hashlib
@@ -1068,6 +1068,44 @@ window.addEventListener('pywebviewready', async () => {
 """
 
 
+def apply_window_icon():
+    """Força o icon.ico na janela/barra de tarefas do Windows (roda após a janela abrir)."""
+    if not IS_WIN:
+        return
+    icon = resource_path("icon.ico")
+    if not icon:
+        return
+    try:
+        import ctypes
+        user32 = ctypes.windll.user32
+        user32.FindWindowW.argtypes = [ctypes.c_wchar_p, ctypes.c_wchar_p]
+        user32.FindWindowW.restype = ctypes.c_void_p
+        user32.LoadImageW.argtypes = [ctypes.c_void_p, ctypes.c_wchar_p, ctypes.c_uint,
+                                      ctypes.c_int, ctypes.c_int, ctypes.c_uint]
+        user32.LoadImageW.restype = ctypes.c_void_p
+        user32.SendMessageW.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_size_t,
+                                        ctypes.c_void_p]
+        hwnd = None
+        for _ in range(60):  # espera a janela existir (até ~6 s)
+            hwnd = user32.FindWindowW(None, APP_TITLE)
+            if hwnd:
+                break
+            time.sleep(0.1)
+        if not hwnd:
+            return
+        IMAGE_ICON, LR_LOADFROMFILE, WM_SETICON = 1, 0x10, 0x80
+        big = user32.LoadImageW(None, icon, IMAGE_ICON, user32.GetSystemMetrics(11),
+                                user32.GetSystemMetrics(11), LR_LOADFROMFILE)
+        small = user32.LoadImageW(None, icon, IMAGE_ICON, user32.GetSystemMetrics(49),
+                                  user32.GetSystemMetrics(49), LR_LOADFROMFILE)
+        if big:
+            user32.SendMessageW(hwnd, WM_SETICON, 1, big)    # ICON_BIG
+        if small:
+            user32.SendMessageW(hwnd, WM_SETICON, 0, small)  # ICON_SMALL
+    except Exception:
+        pass
+
+
 def on_closing():
     proc = RUN.get("proc")
     if proc and proc.poll() is None:
@@ -1077,6 +1115,13 @@ def on_closing():
 
 if __name__ == "__main__":
     multiprocessing.freeze_support()  # evita janelas infinitas no .exe
+    if IS_WIN:  # identidade própria na barra de tarefas (senão agrupa como "Python")
+        try:
+            import ctypes
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(
+                "MinimalistYtdlpGUI.App")
+        except Exception:
+            pass
     WINDOW = webview.create_window(
         APP_TITLE, html=HTML, js_api=Api(),
         width=480, height=600, min_size=(420, 560),
@@ -1089,6 +1134,6 @@ if __name__ == "__main__":
         pass
     icon = resource_path("icon.ico")
     try:
-        webview.start(icon=icon) if icon else webview.start()
+        webview.start(apply_window_icon, icon=icon) if icon else webview.start(apply_window_icon)
     except TypeError:  # versões do pywebview sem o parâmetro icon
-        webview.start()
+        webview.start(apply_window_icon)

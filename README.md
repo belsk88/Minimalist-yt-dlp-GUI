@@ -98,10 +98,10 @@ build.bat
 O script limpa builds antigos, instala o PyInstaller e gera `dist\Minimalist yt-dlp GUI.exe`. O comando equivalente é:
 
 ```bat
-pyinstaller --onefile --noconsole --clean --icon icon.ico --add-data "icon.ico;." --name "Minimalist yt-dlp GUI" minimalist_ytdlp_gui.py
+pyinstaller --onefile --noconsole --clean --collect-all webview --icon icon.ico --add-data "icon.ico;." --name "Minimalist yt-dlp GUI" minimalist_ytdlp_gui.py
 ```
 
-Se o `.exe` abrir e fechar na hora, adicione `--collect-all webview`.
+O `--collect-all webview` inclui os arquivos de suporte do pywebview; sem ele o `.exe` pode falhar ao abrir.
 
 **Estrutura:**
 
