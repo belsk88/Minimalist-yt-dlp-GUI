@@ -1,0 +1,12 @@
+Como usar este pacote (projeto Tauri / Rust)
+
+1. Feche a janela do 'cargo tauri dev' se estiver aberta.
+2. Extraia este .zip DENTRO da pasta do seu projeto (a que tem a pasta src-tauri),
+   aceitando substituir os arquivos existentes. (Seu icon.ico nao e afetado.)
+3. No terminal, dentro da pasta do projeto:
+       cargo tauri dev
+4. Para gerar o .exe:
+       cargo tauri build --no-bundle
+   O arquivo fica em src-tauri\target\release\minimalist-ytdlp-gui.exe
+
+Se aparecer erro do compilador, copie o texto inteiro e envie ao Claude.
