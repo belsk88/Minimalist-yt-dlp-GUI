@@ -1,13 +1,7 @@
-# Python
-__pycache__/
-*.py[cod]
-.venv/
-venv/
-
-# PyInstaller (o build.bat gera tudo de novo)
-build/
-dist/
-*.spec
+# Rust / Tauri (pastas de compilação, muito grandes)
+target/
+src-tauri/target/
+src-tauri/gen/
 
 # Binários baixados pelo programa: nunca subir para o repositório
 tools/
@@ -23,3 +17,12 @@ ffprobe.exe
 .idea/
 .DS_Store
 Thumbs.db
+
+# Restos da versão em Python
+__pycache__/
+*.py[cod]
+build/
+dist/
+*.spec
+.venv/
+venv/

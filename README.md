@@ -15,6 +15,7 @@ Uma interface **minimalista** para o [yt-dlp](https://github.com/yt-dlp/yt-dlp):
 - **Primeiro uso automático:** o programa baixa sozinho o `yt-dlp` e o `ffmpeg`, **sem precisar de administrador**.
 - **Atualização em um clique:** o botão de atualizar o yt-dlp fica nos ajustes.
 - **Cancelável** a qualquer momento.
+- **Leve e rápido para abrir:** feito em Rust com Tauri, o programa tem poucos MB.
 
 ## Instalação (para usuários)
 
@@ -34,7 +35,7 @@ Se preferir conferir a integridade do arquivo, compare o hash com o publicado na
 Get-FileHash ".\Minimalist yt-dlp GUI.exe" -Algorithm SHA256
 ```
 
-Algumas vezes antivírus podem acusar falso positivo em programas gerados com PyInstaller. Se isso o preocupar, o código-fonte está todo aqui e você pode gerar o seu próprio `.exe` (veja [Para desenvolvedores](#para-desenvolvedores)).
+Às vezes antivírus acusam falso positivo em programas pequenos sem assinatura digital. Se isso o preocupar, o código-fonte está todo aqui e você pode gerar o seu próprio `.exe` (veja [Para desenvolvedores](#para-desenvolvedores)).
 
 ## Como usar
 
@@ -78,40 +79,49 @@ Apague o `.exe` e a pasta `%LOCALAPPDATA%\Minimalist yt-dlp GUI`. Se quiser, apa
 
 **A janela não abre.** Instale o *WebView2 Runtime* da Microsoft (procure por esse nome no site da Microsoft) e tente de novo.
 
-**Aparecem várias janelas ao abrir.** Isso foi corrigido nas versões atuais. Se acontecer, encerre o processo no Gerenciador de Tarefas e baixe a versão mais recente.
-
 ## Para desenvolvedores
 
-**Rodar a partir do código:**
+O programa é feito em **Rust** com o [Tauri](https://tauri.app): a parte em Rust controla o yt-dlp e a interface é HTML, CSS e JavaScript puros.
+
+**Para compilar você precisa de:**
+- [Rust](https://rustup.rs) (instalado pelo `rustup`);
+- Microsoft C++ Build Tools, com a opção "Desenvolvimento para desktop com C++";
+- WebView2 (já vem no Windows 11);
+- a CLI do Tauri: `cargo install tauri-cli --version "^2.0.0" --locked`.
+
+**Rodar em modo de desenvolvimento:**
 
 ```bash
-pip install pywebview
-python minimalist_ytdlp_gui.py
+cargo tauri dev
 ```
 
-**Gerar o `.exe`** (precisa do `icon.ico` na mesma pasta):
+**Testar a lógica (sem abrir a janela):**
 
-```bat
-build.bat
+```bash
+cd src-tauri
+cargo test
 ```
 
-O script limpa builds antigos, instala o PyInstaller e gera `dist\Minimalist yt-dlp GUI.exe`. O comando equivalente é:
+**Gerar o `.exe`:**
 
-```bat
-pyinstaller --onefile --noconsole --clean --collect-all webview --icon icon.ico --add-data "icon.ico;." --name "Minimalist yt-dlp GUI" minimalist_ytdlp_gui.py
+```bash
+cargo tauri build --no-bundle
 ```
 
-O `--collect-all webview` inclui os arquivos de suporte do pywebview; sem ele o `.exe` pode falhar ao abrir.
+O arquivo sai em `src-tauri\target\release\minimalist-ytdlp-gui.exe`. O ícone usado é o `src-tauri\icons\icon.ico`.
 
 **Estrutura:**
 
 ```
-minimalist_ytdlp_gui.py   código do programa (Python + HTML/CSS/JS embutido)
-icon.ico                  ícone do aplicativo
-build.bat                 gera o .exe
+src/index.html              interface (HTML, CSS e JavaScript)
+src-tauri/src/lib.rs        comandos em Rust (yt-dlp, downloads, ferramentas)
+src-tauri/src/logic.rs      lógica pura e testes
+src-tauri/tauri.conf.json   configuração da janela
+src-tauri/capabilities/     permissões
+src-tauri/icons/            ícones
 ```
 
-O programa usa o [pywebview](https://github.com/r0x0r/pywebview) para mostrar a interface (HTML/CSS/JS) e o Python para controlar o yt-dlp.
+A versão anterior, escrita em Python, continua disponível na branch `python-version`.
 
 ## Aviso legal
 
@@ -125,7 +135,7 @@ O programa **não distribui** o yt-dlp nem o ffmpeg: ele os baixa dos sites orig
 
 - [yt-dlp](https://github.com/yt-dlp/yt-dlp)
 - [FFmpeg](https://ffmpeg.org) (as builds usadas incluem componentes sob GPL)
-- [pywebview](https://github.com/r0x0r/pywebview)
+- [Tauri](https://tauri.app)
 
 ## Licença
 
